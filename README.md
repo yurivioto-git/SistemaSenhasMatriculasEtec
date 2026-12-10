@@ -31,7 +31,7 @@ Sistema web em tempo real para emissão, separação, chamada e roteamento de se
 - `/` — Hub inicial com links e resumo ao vivo das filas
 - `/totem` — Terminal de emissão de senhas na entrada (com impressão térmica)
 - `/tv` — Painel da TV na sala de espera (com campainha + anúncio por voz em PT-BR offline)
-- `/atendimento` — Painel dos funcionários (seleção de estação e guichê/sala)
+- `/atendimento` — Painel dos funcionários (pede o PIN da equipe; seleção de estação e guichê/sala)
 - `/admin` — Painel administrativo (PIN padrão: `1234` ou variável `ADMIN_PIN`)
 
 ### Recursos do Painel Administrativo (`/admin`)
@@ -83,6 +83,7 @@ O projeto já inclui `Dockerfile` multi-stage (`node:24-alpine`), `.dockerignore
    - `STAFF_PIN` = PIN da equipe na tela `/atendimento` (sem ele, só o PIN do admin abre as estações)
    - Um PIN trocado pelo `/admin` continua valendo até a variável correspondente mudar.
    - `TZ` = `America/Sao_Paulo` (horário do cupom e do relatório)
+   - Nos dois PINs, escolha **Not available during build**, para não aparecerem nos logs de build.
    - `PORT` = `3000`
    - `DATA_DIR` = `/app/data`
 6. Faça o **Deploy** e acesse via domínio configurado no Coolify.
