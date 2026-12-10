@@ -1,0 +1,14 @@
+services:
+  senhas:
+    build: .
+    container_name: senhas-matricula
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - ADMIN_PIN=${ADMIN_PIN:-1234}
+    volumes:
+      - ./data:/app/data
