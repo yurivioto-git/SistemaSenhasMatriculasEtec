@@ -433,7 +433,11 @@ export function AdminPage() {
                   <p className="text-3xl font-black text-emerald-600 tabular-nums mt-1">
                     {dashboard.stats.finishedTotal}
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">Fluxo concluído</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {dashboard.tickets.some((t) => t.missing_docs)
+                      ? `${dashboard.tickets.filter((t) => t.missing_docs).length} por falta de documento`
+                      : 'Fluxo concluído'}
+                  </p>
                 </div>
               </div>
 
@@ -499,7 +503,8 @@ export function AdminPage() {
                             {t.status === 'waiting' && 'Aguardando'}
                             {t.status === 'calling' && 'Em atendimento'}
                             {t.status === 'absent' && 'Ausente'}
-                            {t.status === 'finished' && 'Finalizada'}
+                            {t.status === 'finished' &&
+                              (t.missing_docs ? 'Falta de documento' : 'Finalizada')}
                           </td>
                           <td className="py-2.5 pr-4 text-xs text-slate-600">
                             {t.current_station

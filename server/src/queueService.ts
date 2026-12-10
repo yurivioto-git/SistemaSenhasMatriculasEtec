@@ -244,6 +244,8 @@ export interface CompleteTicketInput {
   isPcd?: boolean;
   studentName?: string;
   notes?: string;
+  /** Só na APM: encerra a senha; o aluno retira outra quando voltar. */
+  missingDocs?: boolean;
 }
 
 export class QueueService {
@@ -739,6 +741,10 @@ export class QueueService {
       }
 
       const fromStation = row.current_station;
+      const missingDocs = input.missingDocs === true;
+      if (missingDocs && fromStation !== 'apm') {
+        throw new AppError('Só é possível encerrar por falta de documento na APM.', 409);
+      }
       const isIntegrado =
         input.isIntegrado !== undefined ? Boolean(input.isIntegrado) : Boolean(row.is_integrado);
       const isPcd = input.isPcd !== undefined ? Boolean(input.isPcd) : Boolean(row.is_pcd);
@@ -756,7 +762,7 @@ export class QueueService {
       let nextStation: StationId | null = null;
 
       if (fromStation === 'apm') {
-        nextStation = 'matricula';
+        nextStation = missingDocs ? null : 'matricula';
       } else if (fromStation === 'matricula') {
         if (isPcd && !pcdDone) {
           nextStation = 'pcd';
@@ -851,7 +857,7 @@ export class QueueService {
         )
         .run(
           ticketId,
-          nextStation ? 'forwarded' : 'finished',
+          missingDocs ? 'missing_docs' : nextStation ? 'forwarded' : 'finished',
           fromStation,
           nextStation,
           counter?.name || null,
@@ -1068,12 +1074,21 @@ export class QueueService {
       .prepare('SELECT * FROM tickets WHERE day_session_id = ? ORDER BY id DESC')
       .all(publicState.settings.active_day_session_id) as unknown as TicketRow[];
 
+    const missing = this.missingDocsIds();
+
     return {
       ...publicState,
       allCounters,
-      tickets: ticketRows.map(mapTicket),
+      tickets: ticketRows.map((r) => ({ ...mapTicket(r), missing_docs: missing.has(r.id) })),
       networkUrls: getLocalNetworkUrls(port),
     };
+  }
+
+  private missingDocsIds(): Set<number> {
+    const rows = this.db
+      .prepare("SELECT ticket_id FROM ticket_history WHERE action = 'missing_docs'")
+      .all() as unknown as { ticket_id: number }[];
+    return new Set(rows.map((r) => r.ticket_id));
   }
 
   exportDayCsv(): string {
@@ -1115,13 +1130,14 @@ export class QueueService {
     };
 
     const lines = [header.join(';')];
+    const missing = this.missingDocsIds();
     for (const r of rows) {
       const stationName = r.current_station ? STATIONS_META[r.current_station].name : '-';
       lines.push(
         [
           r.code,
           r.type === 'preferential' ? 'Preferencial' : 'Comum',
-          statusLabel[r.status],
+          missing.has(r.id) ? 'Falta de documento' : statusLabel[r.status],
           stationName,
           r.is_integrado ? 'Sim' : 'Não',
           r.is_pcd ? 'Sim' : 'Não',

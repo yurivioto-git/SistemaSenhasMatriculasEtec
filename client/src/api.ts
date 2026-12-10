@@ -127,6 +127,7 @@ export const api = {
       isPcd?: boolean;
       studentName?: string;
       notes?: string;
+      missingDocs?: boolean;
     },
   ) =>
     request<{ ticket: Ticket }>(

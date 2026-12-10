@@ -209,6 +209,7 @@ export function createApp(options: CreateAppOptions) {
         isPcd: req.body?.isPcd,
         studentName: req.body?.studentName,
         notes: req.body?.notes,
+        missingDocs: req.body?.missingDocs,
       });
       broadcastState();
       res.json({ ticket });

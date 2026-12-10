@@ -171,6 +171,40 @@ describe('QueueService — Fluxo, Prioridade e Concorrência', () => {
     }
   });
 
+  it('encerra na APM por falta de documento, e só na APM', () => {
+    const { db, service } = setupService();
+    try {
+      const apm = getCounterId(service, 'apm', 0);
+      const mat = getCounterId(service, 'matricula', 0);
+
+      service.issueTicket('common'); // C-001
+      let call = service.callNext('apm', apm)!;
+      const closed = service.completeTicket(call.ticket.id, { missingDocs: true, notes: 'Faltou RG' });
+      assert.equal(closed.status, 'finished');
+      assert.equal(closed.current_station, null);
+      assert.equal(closed.notes, 'Faltou RG');
+      assert.equal(service.getStaffState().queues.matricula.length, 0);
+      assert.equal(service.getAdminDashboard().tickets[0].missing_docs, true);
+      assert.ok(service.exportDayCsv().includes('C-001;Comum;Falta de documento'));
+
+      // Ao voltar, o aluno retira uma senha nova e recomeça na APM.
+      const again = service.issueTicket('common');
+      assert.equal(again.code, 'C-002');
+      assert.equal(again.current_station, 'apm');
+
+      call = service.callNext('apm', apm)!;
+      service.completeTicket(call.ticket.id);
+      call = service.callNext('matricula', mat)!;
+      assert.throws(
+        () => service.completeTicket(call.ticket.id, { missingDocs: true }),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409,
+      );
+      assert.equal(service.getAdminDashboard().tickets[0].missing_docs, false);
+    } finally {
+      db.close();
+    }
+  });
+
   it('suporta ausente, recolocar na fila, rechamada, CSV e novo dia', () => {
     const { db, service } = setupService();
     try {

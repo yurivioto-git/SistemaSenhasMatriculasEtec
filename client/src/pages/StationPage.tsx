@@ -121,6 +121,7 @@ function StationPanel({ onLogout }: { onLogout: () => void }) {
   const [busyAction, setBusyAction] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmAbsent, setConfirmAbsent] = useState(false);
+  const [confirmMissingDocs, setConfirmMissingDocs] = useState(false);
 
   // Form states for current ticket
   const [isIntegrado, setIsIntegrado] = useState(false);
@@ -150,6 +151,7 @@ function StationPanel({ onLogout }: { onLogout: () => void }) {
     setSelectedStation(next);
     localStorage.setItem(STORAGE_STATION_KEY, next);
     setConfirmAbsent(false);
+    setConfirmMissingDocs(false);
     setFeedback(null);
   };
 
@@ -157,6 +159,7 @@ function StationPanel({ onLogout }: { onLogout: () => void }) {
     setSelectedCounterId(id);
     localStorage.setItem(STORAGE_COUNTER_KEY, String(id));
     setConfirmAbsent(false);
+    setConfirmMissingDocs(false);
     setFeedback(null);
   };
 
@@ -166,6 +169,7 @@ function StationPanel({ onLogout }: { onLogout: () => void }) {
 
   // Sync form fields whenever active ticket changes
   useEffect(() => {
+    setConfirmMissingDocs(false);
     if (activeTicket) {
       setIsIntegrado(activeTicket.is_integrado);
       setIsPcd(activeTicket.is_pcd);
@@ -270,6 +274,28 @@ function StationPanel({ onLogout }: { onLogout: () => void }) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Erro ao concluir.' });
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleMissingDocs = async () => {
+    if (!activeTicket || busyAction) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      const { ticket } = await api.completeTicket(activeTicket.id, {
+        missingDocs: true,
+        studentName,
+        notes,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Senha ${ticket.code} encerrada por falta de documento. Ao voltar, o aluno retira uma nova senha.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Erro ao encerrar.' });
+    } finally {
+      setBusyAction(false);
+      setConfirmMissingDocs(false);
     }
   };
 
@@ -609,6 +635,43 @@ function StationPanel({ onLogout }: { onLogout: () => void }) {
                         ? 'Concluir Ficha de Saúde'
                         : 'Finalizar Entrega de Livros'}
                 </button>
+
+                {selectedStation === 'apm' &&
+                  (!confirmMissingDocs ? (
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => setConfirmMissingDocs(true)}
+                      className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-sm cursor-pointer transition-colors"
+                    >
+                      <UserX className="w-4 h-4" />
+                      Finalizar por Falta de Documento
+                    </button>
+                  ) : (
+                    <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 space-y-3">
+                      <p className="text-sm font-semibold text-amber-900">
+                        Encerrar a senha {activeTicket.code}? O aluno terá que retirar uma nova senha
+                        quando voltar. Anote na Observação o documento que faltou.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handleMissingDocs()}
+                          className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
+                        >
+                          Confirmar Falta de Documento
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmMissingDocs(false)}
+                          className="px-4 py-2.5 rounded-xl bg-white hover:bg-amber-100 text-slate-700 border border-slate-200 text-sm font-bold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
               </div>
             )}
           </div>

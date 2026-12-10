@@ -90,6 +90,8 @@ export interface Ticket {
   called_at: string | null;
   created_at: string;
   finished_at: string | null;
+  /** Só na lista do admin: encerrada na APM por falta de documento. */
+  missing_docs?: boolean;
 }
 
 export interface CallEvent {
