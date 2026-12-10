@@ -19,25 +19,80 @@ export function createApp(options: CreateAppOptions) {
   const app = express();
   const service = new QueueService(db);
   const sse = new SseHub();
-  const adminTokens = new Set<string>();
+  // Sessões em memória: um redeploy pede o PIN de novo.
+  type Role = 'admin' | 'staff';
+  const SESSION_MS = 12 * 60 * 60 * 1000;
+  const sessions = new Map<string, { role: Role; expires: number }>();
 
+  // Trava contra adivinhação de PIN: 10 erros por endereço a cada 5 minutos.
+  const MAX_FAILURES = 10;
+  const FAILURE_WINDOW_MS = 5 * 60 * 1000;
+  const failures = new Map<string, { count: number; resetAt: number }>();
+
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
   app.use(express.json({ limit: '256kb' }));
 
-  const broadcastState = () => {
-    sse.broadcast('state_changed', service.getPublicState());
+  const bearerOf = (req: Request) => {
+    const header = req.header('authorization') || '';
+    return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   };
 
-  const requireAdmin = (req: Request, res: Response, next: NextFunction) => {
-    const authHeader = req.header('authorization') || '';
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const pinHeader = (req.header('x-admin-pin') || '').trim();
-
-    if ((bearer && adminTokens.has(bearer)) || (pinHeader && service.verifyAdminPin(pinHeader))) {
-      next();
+  const login = (role: Role) => (req: Request, res: Response) => {
+    const now = Date.now();
+    const key = req.ip || 'desconhecido';
+    let entry = failures.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + FAILURE_WINDOW_MS };
+      failures.set(key, entry);
+    }
+    if (entry.count >= MAX_FAILURES) {
+      res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos e tente novamente.' });
       return;
     }
 
-    res.status(401).json({ error: 'Autenticação administrativa necessária.' });
+    const pin = String(req.body?.pin || '');
+    const valid = role === 'admin' ? service.verifyAdminPin(pin) : service.verifyStaffPin(pin);
+    if (!valid) {
+      entry.count++;
+      res.status(401).json({ error: 'PIN incorreto.' });
+      return;
+    }
+
+    failures.delete(key);
+    for (const [token, session] of sessions) {
+      if (session.expires <= now) sessions.delete(token);
+    }
+    const token = crypto.randomBytes(24).toString('hex');
+    sessions.set(token, { role, expires: now + SESSION_MS });
+    res.json({ token });
+  };
+
+  const logout = (req: Request, res: Response) => {
+    sessions.delete(bearerOf(req));
+    res.json({ ok: true });
+  };
+
+  const requireRole =
+    (...roles: Role[]) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      const session = sessions.get(bearerOf(req));
+      if (session && session.expires > Date.now() && roles.includes(session.role)) {
+        next();
+        return;
+      }
+      res.status(401).json({ error: 'Faça login com o PIN para continuar.' });
+    };
+  const requireAdmin = requireRole('admin');
+  const requireStaff = requireRole('staff', 'admin');
+
+  const broadcastState = () => {
+    sse.broadcast('state_changed', service.getPublicState());
   };
 
   app.get('/api/health', (_req, res) => {
@@ -101,7 +156,13 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  app.post('/api/stations/:station/call-next', (req, res, next) => {
+  app.post('/api/staff/login', login('staff'));
+  app.post('/api/staff/logout', logout);
+  app.get('/api/staff/state', requireStaff, (_req, res) => {
+    res.json(service.getStaffState());
+  });
+
+  app.post('/api/stations/:station/call-next', requireStaff, (req, res, next) => {
     try {
       const { station } = req.params;
       if (!isValidStation(station)) {
@@ -122,7 +183,7 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  app.post('/api/tickets/:id/recall', (req, res, next) => {
+  app.post('/api/tickets/:id/recall', requireStaff, (req, res, next) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -137,7 +198,7 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  app.post('/api/tickets/:id/complete', (req, res, next) => {
+  app.post('/api/tickets/:id/complete', requireStaff, (req, res, next) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -156,7 +217,7 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  app.post('/api/tickets/:id/absent', (req, res, next) => {
+  app.post('/api/tickets/:id/absent', requireStaff, (req, res, next) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -170,7 +231,7 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  app.post('/api/tickets/:id/requeue', (req, res, next) => {
+  app.post('/api/tickets/:id/requeue', requireStaff, (req, res, next) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -185,25 +246,8 @@ export function createApp(options: CreateAppOptions) {
   });
 
   // Admin auth
-  app.post('/api/admin/login', (req, res) => {
-    const pin = String(req.body?.pin || '');
-    if (!service.verifyAdminPin(pin)) {
-      res.status(401).json({ error: 'PIN administrativo incorreto.' });
-      return;
-    }
-    const token = crypto.randomBytes(24).toString('hex');
-    adminTokens.add(token);
-    res.json({ token });
-  });
-
-  app.post('/api/admin/logout', (req, res) => {
-    const authHeader = req.header('authorization') || '';
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (bearer) {
-      adminTokens.delete(bearer);
-    }
-    res.json({ ok: true });
-  });
+  app.post('/api/admin/login', login('admin'));
+  app.post('/api/admin/logout', logout);
 
   app.get('/api/admin/dashboard', requireAdmin, (_req, res) => {
     res.json(service.getAdminDashboard(port));
@@ -212,6 +256,13 @@ export function createApp(options: CreateAppOptions) {
   app.put('/api/admin/settings', requireAdmin, (req, res, next) => {
     try {
       const settings = service.updateSettings(req.body || {});
+      // Trocar um PIN derruba as outras sessões abertas.
+      if (req.body?.admin_pin || req.body?.staff_pin) {
+        const current = bearerOf(req);
+        for (const token of sessions.keys()) {
+          if (token !== current) sessions.delete(token);
+        }
+      }
       broadcastState();
       res.json({ settings });
     } catch (error) {
@@ -316,6 +367,12 @@ export function createApp(options: CreateAppOptions) {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof AppError) {
       res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    // Erros de entrada do próprio Express (JSON quebrado, corpo grande demais).
+    const status = (err as { status?: number } | null)?.status;
+    if (status && status >= 400 && status < 500) {
+      res.status(status).json({ error: 'Requisição inválida.' });
       return;
     }
     console.error('[server error]', err);

@@ -1,5 +1,6 @@
 import os from 'node:os';
 import type { AppDatabase } from './db.js';
+import { formatDateTime } from './printer.js';
 import {
   STATION_IDS,
   STATIONS_META,
@@ -123,6 +124,26 @@ function mapCallEvent(row: CallEventRow): CallEvent {
   };
 }
 
+function asText(value: unknown, label: string): string {
+  if (typeof value !== 'string') {
+    throw new AppError(`${label} deve ser um texto.`);
+  }
+  return value.trim();
+}
+
+function asPin(value: unknown): string {
+  const pin = asText(value, 'O PIN');
+  if (pin && (pin.length < 4 || pin.length > 20)) {
+    throw new AppError('O PIN deve ter entre 4 e 20 caracteres.');
+  }
+  return pin;
+}
+
+// Dados pessoais (nome, observações, PCD) não saem nas telas abertas (TV, totem, início).
+function redactTicket(ticket: Ticket): Ticket {
+  return { ...ticket, student_name: null, notes: null, is_pcd: false, pcd_done: false };
+}
+
 export function isValidStation(value: string): value is StationId {
   return (STATION_IDS as string[]).includes(value);
 }
@@ -215,6 +236,7 @@ export interface UpdateSettingsInput {
   printer_host?: string;
   printer_port?: number;
   admin_pin?: string;
+  staff_pin?: string;
 }
 
 export interface CompleteTicketInput {
@@ -295,6 +317,12 @@ export class QueueService {
     return pin.trim() === stored;
   }
 
+  /** O PIN do admin também abre as estações. */
+  verifyStaffPin(pin: string): boolean {
+    const staffPin = this.readSettingsMap().staff_pin;
+    return (Boolean(staffPin) && pin.trim() === staffPin) || this.verifyAdminPin(pin);
+  }
+
   updateSettings(input: UpdateSettingsInput): PublicSettings {
     const upsert = this.db.prepare(
       'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -302,12 +330,12 @@ export class QueueService {
 
     this.runInTransaction(() => {
       if (input.school_name !== undefined) {
-        const val = input.school_name.trim();
+        const val = asText(input.school_name, 'O nome da escola');
         if (!val) throw new AppError('Nome da escola não pode ser vazio.');
         upsert.run('school_name', val.slice(0, 100));
       }
       if (input.event_title !== undefined) {
-        const val = input.event_title.trim();
+        const val = asText(input.event_title, 'O título do evento');
         if (!val) throw new AppError('Título do evento não pode ser vazio.');
         upsert.run('event_title', val.slice(0, 100));
       }
@@ -348,7 +376,7 @@ export class QueueService {
         upsert.run('paper_width', input.paper_width);
       }
       if (input.printer_host !== undefined) {
-        upsert.run('printer_host', input.printer_host.trim().slice(0, 120));
+        upsert.run('printer_host', asText(input.printer_host, 'O IP da impressora').slice(0, 120));
       }
       if (input.printer_port !== undefined) {
         const port = Number(input.printer_port);
@@ -357,12 +385,10 @@ export class QueueService {
         }
         upsert.run('printer_port', String(port));
       }
-      if (input.admin_pin !== undefined && input.admin_pin.trim() !== '') {
-        const pin = input.admin_pin.trim();
-        if (pin.length < 4 || pin.length > 20) {
-          throw new AppError('O PIN administrativo deve ter entre 4 e 20 caracteres.');
-        }
-        upsert.run('admin_pin', pin);
+      for (const key of ['admin_pin', 'staff_pin'] as const) {
+        if (input[key] === undefined) continue;
+        const pin = asPin(input[key]);
+        if (pin) upsert.run(key, pin);
       }
     });
 
@@ -402,7 +428,7 @@ export class QueueService {
       throw new AppError('Guichê não encontrado.', 404);
     }
 
-    const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+    const nextName = input.name !== undefined ? asText(input.name, 'O nome do guichê') : existing.name;
     if (!nextName) {
       throw new AppError('Nome do guichê não pode ser vazio.');
     }
@@ -717,8 +743,13 @@ export class QueueService {
         input.isIntegrado !== undefined ? Boolean(input.isIntegrado) : Boolean(row.is_integrado);
       const isPcd = input.isPcd !== undefined ? Boolean(input.isPcd) : Boolean(row.is_pcd);
       const studentName =
-        input.studentName !== undefined ? input.studentName.trim() || null : row.student_name;
-      const notes = input.notes !== undefined ? input.notes.trim() || null : row.notes;
+        input.studentName !== undefined
+          ? asText(input.studentName, 'O nome do aluno').slice(0, 120) || null
+          : row.student_name;
+      const notes =
+        input.notes !== undefined
+          ? asText(input.notes, 'A observação').slice(0, 500) || null
+          : row.notes;
 
       let pcdDone = Boolean(row.pcd_done);
       let livrosDone = Boolean(row.livros_done);
@@ -910,6 +941,22 @@ export class QueueService {
   }
 
   getPublicState(): PublicState {
+    const state = this.getStaffState();
+    const redactAll = (byStation: Record<StationId, Ticket[]>) =>
+      Object.fromEntries(
+        STATION_IDS.map((id) => [id, byStation[id].map(redactTicket)]),
+      ) as Record<StationId, Ticket[]>;
+    return {
+      ...state,
+      queues: redactAll(state.queues),
+      absentByStation: redactAll(state.absentByStation),
+      activeCalls: Object.fromEntries(
+        Object.entries(state.activeCalls).map(([counter, ticket]) => [counter, redactTicket(ticket)]),
+      ),
+    };
+  }
+
+  getStaffState(): PublicState {
     const settings = this.getSettings();
     const sessionId = settings.active_day_session_id;
     const counters = this.listCounters(false);
@@ -1015,7 +1062,7 @@ export class QueueService {
   }
 
   getAdminDashboard(port = 3000): AdminDashboardState {
-    const publicState = this.getPublicState();
+    const publicState = this.getStaffState();
     const allCounters = this.listCounters(true);
     const ticketRows = this.db
       .prepare('SELECT * FROM tickets WHERE day_session_id = ? ORDER BY id DESC')
@@ -1057,6 +1104,9 @@ export class QueueService {
       return str;
     };
 
+    // Texto digitado que começa com =, +, - ou @ viraria fórmula no Excel.
+    const asPlainText = (val: string | null) => (val && /^[=+\-@\t\r]/.test(val) ? `'${val}` : val || '');
+
     const statusLabel: Record<TicketStatus, string> = {
       waiting: 'Aguardando',
       calling: 'Em atendimento',
@@ -1075,11 +1125,11 @@ export class QueueService {
           stationName,
           r.is_integrado ? 'Sim' : 'Não',
           r.is_pcd ? 'Sim' : 'Não',
-          r.student_name || '',
-          r.notes || '',
-          r.created_at,
-          r.called_at || '',
-          r.finished_at || '',
+          asPlainText(r.student_name),
+          asPlainText(r.notes),
+          formatDateTime(r.created_at),
+          r.called_at ? formatDateTime(r.called_at) : '',
+          r.finished_at ? formatDateTime(r.finished_at) : '',
         ]
           .map(escapeCell)
           .join(';'),

@@ -4,6 +4,8 @@ import type { CallEvent, PublicState } from '../types';
 
 export interface UseQueueStreamOptions {
   onCallEvent?: (event: CallEvent) => void;
+  /** Telas da equipe: busca o estado completo (com login) a cada mudança. */
+  fetchState?: () => Promise<PublicState>;
 }
 
 export function useQueueStream(options: UseQueueStreamOptions = {}) {
@@ -14,9 +16,16 @@ export function useQueueStream(options: UseQueueStreamOptions = {}) {
   const onCallRef = useRef(options.onCallEvent);
   onCallRef.current = options.onCallEvent;
 
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const requestRef = useRef(0);
+
   const refresh = useCallback(async () => {
+    const requestId = ++requestRef.current;
     try {
-      const next = await api.getState();
+      const next = await (optionsRef.current.fetchState || api.getState)();
+      // Ignora respostas atrasadas quando várias mudanças chegam juntas.
+      if (requestId !== requestRef.current) return;
       setState(next);
       setError(null);
     } catch (err) {
@@ -46,6 +55,10 @@ export function useQueueStream(options: UseQueueStreamOptions = {}) {
 
       source.addEventListener('state_changed', (ev) => {
         if (!active) return;
+        if (optionsRef.current.fetchState) {
+          void refresh();
+          return;
+        }
         try {
           const parsed = JSON.parse((ev as MessageEvent).data) as PublicState;
           setState(parsed);

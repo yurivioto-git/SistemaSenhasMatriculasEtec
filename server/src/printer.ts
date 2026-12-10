@@ -18,18 +18,23 @@ function toAsciiClean(input: string): string {
     .trim();
 }
 
-function formatDateTime(iso: string): string {
+// O container roda em UTC; o cupom e o relatório precisam do horário da escola.
+export function formatDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  const dd = String(date.getDate()).padStart(2, '0');
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const yyyy = date.getFullYear();
-  const hh = String(date.getHours()).padStart(2, '0');
-  const min = String(date.getMinutes()).padStart(2, '0');
-  const ss = String(date.getSeconds()).padStart(2, '0');
-  return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
+  return date
+    .toLocaleString('pt-BR', {
+      timeZone: process.env.TZ || 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+    .replace(',', '');
 }
 
 export function buildEscPosReceiptBuffer(payload: EscPosTicketPayload): Buffer {

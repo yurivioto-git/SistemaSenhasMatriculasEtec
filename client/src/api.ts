@@ -28,13 +28,32 @@ export function setStoredAdminToken(token: string): void {
   }
 }
 
-async function request<T>(url: string, options: RequestInit = {}, useAdmin = false): Promise<T> {
+const STAFF_TOKEN_KEY = 'senhas_staff_token';
+export const STAFF_LOGOUT_EVENT = 'senhas:staff-logout';
+
+export function getStoredStaffToken(): string {
+  return localStorage.getItem(STAFF_TOKEN_KEY) || '';
+}
+
+export function setStoredStaffToken(token: string): void {
+  if (token) {
+    localStorage.setItem(STAFF_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(STAFF_TOKEN_KEY);
+  }
+}
+
+async function request<T>(
+  url: string,
+  options: RequestInit = {},
+  auth: boolean | 'staff' = false,
+): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (useAdmin) {
-    const token = getStoredAdminToken();
+  if (auth) {
+    const token = auth === 'staff' ? getStoredStaffToken() : getStoredAdminToken();
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
@@ -42,6 +61,11 @@ async function request<T>(url: string, options: RequestInit = {}, useAdmin = fal
 
   const response = await fetch(url, { ...options, headers });
   if (!response.ok) {
+    // Sessão da equipe vencida: volta para a tela de PIN.
+    if (auth === 'staff' && response.status === 401) {
+      setStoredStaffToken('');
+      window.dispatchEvent(new Event(STAFF_LOGOUT_EVENT));
+    }
     let message = `Erro HTTP ${response.status}`;
     try {
       const data = (await response.json()) as { error?: string };
@@ -66,6 +90,19 @@ export const api = {
       body: JSON.stringify({ type }),
     }),
 
+  staffLogin: (pin: string) =>
+    request<{ token: string }>('/api/staff/login', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    }),
+
+  staffLogout: () =>
+    request<{ ok: boolean }>('/api/staff/logout', { method: 'POST' }, 'staff').finally(() => {
+      setStoredStaffToken('');
+    }),
+
+  getStaffState: () => request<PublicState>('/api/staff/state', {}, 'staff'),
+
   callNext: (station: StationId, counterId: number) =>
     request<{ empty: boolean; ticket: Ticket | null; callEvent: CallEvent | null }>(
       `/api/stations/${station}/call-next`,
@@ -73,12 +110,15 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ counterId }),
       },
+      'staff',
     ),
 
   recallTicket: (ticketId: number) =>
-    request<{ ticket: Ticket; callEvent: CallEvent }>(`/api/tickets/${ticketId}/recall`, {
-      method: 'POST',
-    }),
+    request<{ ticket: Ticket; callEvent: CallEvent }>(
+      `/api/tickets/${ticketId}/recall`,
+      { method: 'POST' },
+      'staff',
+    ),
 
   completeTicket: (
     ticketId: number,
@@ -89,20 +129,21 @@ export const api = {
       notes?: string;
     },
   ) =>
-    request<{ ticket: Ticket }>(`/api/tickets/${ticketId}/complete`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ ticket: Ticket }>(
+      `/api/tickets/${ticketId}/complete`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      'staff',
+    ),
 
   markAbsent: (ticketId: number) =>
-    request<{ ticket: Ticket }>(`/api/tickets/${ticketId}/absent`, {
-      method: 'POST',
-    }),
+    request<{ ticket: Ticket }>(`/api/tickets/${ticketId}/absent`, { method: 'POST' }, 'staff'),
 
-  requeueAbsent: (ticketId: number) =>
-    request<{ ticket: Ticket }>(`/api/tickets/${ticketId}/requeue`, {
-      method: 'POST',
-    }),
+  requeueAbsent: (ticketId: number, asAdmin = false) =>
+    request<{ ticket: Ticket }>(
+      `/api/tickets/${ticketId}/requeue`,
+      { method: 'POST' },
+      asAdmin ? true : 'staff',
+    ),
 
   adminLogin: (pin: string) =>
     request<{ token: string }>('/api/admin/login', {
@@ -128,6 +169,7 @@ export const api = {
     printer_host?: string;
     printer_port?: number;
     admin_pin?: string;
+    staff_pin?: string;
   }) =>
     request<{ settings: PublicSettings }>(
       '/api/admin/settings',

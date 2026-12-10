@@ -12,7 +12,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, getStoredStaffToken, setStoredStaffToken, STAFF_LOGOUT_EVENT } from '../api';
 import { useQueueStream } from '../hooks/useQueueStream';
 import type { StationId, Ticket } from '../types';
 
@@ -27,7 +27,82 @@ function formatWaitMinutes(iso: string): string {
 }
 
 export function StationPage() {
-  const { state, connected } = useQueueStream();
+  const [authed, setAuthed] = useState(() => Boolean(getStoredStaffToken()));
+
+  useEffect(() => {
+    const handleLogout = () => setAuthed(false);
+    window.addEventListener(STAFF_LOGOUT_EVENT, handleLogout);
+    return () => window.removeEventListener(STAFF_LOGOUT_EVENT, handleLogout);
+  }, []);
+
+  return authed ? (
+    <StationPanel onLogout={() => setAuthed(false)} />
+  ) : (
+    <StaffLogin onLogin={() => setAuthed(true)} />
+  );
+}
+
+function StaffLogin({ onLogin }: { onLogin: () => void }) {
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const { token } = await api.staffLogin(pin);
+      setStoredStaffToken(token);
+      onLogin();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PIN incorreto.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-8 space-y-4"
+      >
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900">Estação de Atendimento</h1>
+          <p className="text-xs text-slate-500">Informe o PIN da equipe de matrícula</p>
+        </div>
+        <input
+          type="password"
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          placeholder="PIN da equipe"
+          aria-label="PIN da equipe"
+          autoFocus
+          className="w-full rounded-xl border border-slate-300 px-4 py-3 text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        {error && (
+          <p className="text-sm font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+            {error}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={busy || !pin.trim()}
+          className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-bold cursor-pointer"
+        >
+          {busy ? 'Entrando...' : 'Entrar'}
+        </button>
+        <Link to="/" className="block text-center text-xs font-semibold text-slate-500 hover:text-slate-800">
+          Voltar para a tela inicial
+        </Link>
+      </form>
+    </div>
+  );
+}
+
+function StationPanel({ onLogout }: { onLogout: () => void }) {
+  const { state, connected } = useQueueStream({ fetchState: api.getStaffState });
 
   const [selectedStation, setSelectedStation] = useState<StationId>(() => {
     const saved = localStorage.getItem(STORAGE_STATION_KEY);
@@ -305,6 +380,14 @@ export function StationPage() {
               {connected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
               {connected ? 'Conectado' : 'Reconectando'}
             </span>
+
+            <button
+              type="button"
+              onClick={() => void api.staffLogout().catch(() => {}).finally(onLogout)}
+              className="px-3 py-1.5 rounded-full text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              Sair
+            </button>
           </div>
         </div>
       </header>

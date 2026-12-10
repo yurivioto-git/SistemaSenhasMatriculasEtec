@@ -15,7 +15,8 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   paper_width: '80mm',
   printer_host: '',
   printer_port: '9100',
-  admin_pin: process.env.ADMIN_PIN || '1234',
+  admin_pin: '1234',
+  staff_pin: '',
   active_day_session_id: '1',
 };
 
@@ -120,6 +121,23 @@ export function createDatabase(dbPath: string): AppDatabase {
   const insertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     insertSetting.run(key, value);
+  }
+
+  // PIN vindo do ambiente vale na primeira subida e sempre que a variável mudar.
+  // Um PIN trocado pelo painel continua valendo enquanto a variável for a mesma.
+  const readSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
+  const writeSetting = db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  );
+  for (const [key, envName] of [
+    ['admin_pin', 'ADMIN_PIN'],
+    ['staff_pin', 'STAFF_PIN'],
+  ] as const) {
+    const value = (process.env[envName] || '').trim();
+    const applied = readSetting.get(`${key}_env`) as { value: string } | undefined;
+    if (!value || applied?.value === value) continue;
+    writeSetting.run(key, value);
+    writeSetting.run(`${key}_env`, value);
   }
 
   const insertInterleave = db.prepare(

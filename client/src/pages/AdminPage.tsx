@@ -52,6 +52,7 @@ export function AdminPage() {
   const [printerHost, setPrinterHost] = useState('');
   const [printerPort, setPrinterPort] = useState(9100);
   const [newPin, setNewPin] = useState('');
+  const [newStaffPin, setNewStaffPin] = useState('');
 
   // Counters form
   const [newCounterStation, setNewCounterStation] = useState<StationId>('matricula');
@@ -64,10 +65,12 @@ export function AdminPage() {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [testReceipt, setTestReceipt] = useState<ReceiptData | null>(null);
 
-  const loadDashboard = useCallback(async () => {
+  // syncForm=false na atualização automática, para não apagar o que está sendo digitado.
+  const loadDashboard = useCallback(async (syncForm = true) => {
     try {
       const data = await api.getAdminDashboard();
       setDashboard(data);
+      if (!syncForm) return;
       setSchoolName(data.settings.school_name);
       setEventTitle(data.settings.event_title);
       setPriorityMode(data.settings.priority_mode);
@@ -95,7 +98,7 @@ export function AdminPage() {
     if (!token) return;
     void loadDashboard();
     const timer = window.setInterval(() => {
-      void loadDashboard();
+      void loadDashboard(false);
     }, 5000);
     return () => clearInterval(timer);
   }, [token, loadDashboard]);
@@ -148,8 +151,10 @@ export function AdminPage() {
         printer_host: printerHost,
         printer_port: printerPort,
         admin_pin: newPin.trim() ? newPin.trim() : undefined,
+        staff_pin: newStaffPin.trim() ? newStaffPin.trim() : undefined,
       });
       setNewPin('');
+      setNewStaffPin('');
       await loadDashboard();
       setMessage({ type: 'ok', text: 'Configurações da escola e impressora salvas.' });
     } catch (err) {
@@ -329,7 +334,7 @@ export function AdminPage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => void loadDashboard()}
+                onClick={() => void loadDashboard(false)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
@@ -524,7 +529,7 @@ export function AdminPage() {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  void api.requeueAbsent(t.id).then(() => loadDashboard())
+                                  void api.requeueAbsent(t.id, true).then(() => loadDashboard(false))
                                 }
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer"
                               >
@@ -758,6 +763,19 @@ export function AdminPage() {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
+                  Alterar PIN da equipe (tela de atendimento)
+                </label>
+                <input
+                  type="password"
+                  value={newStaffPin}
+                  onChange={(e) => setNewStaffPin(e.target.value)}
+                  placeholder="Novo PIN da equipe (mínimo 4 caracteres)"
+                  className="w-full sm:w-72 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
               <div className="flex flex-wrap gap-3">
                 <button
                   type="button"
@@ -923,6 +941,8 @@ export function AdminPage() {
                       <button
                         type="button"
                         onClick={() => {
+                          // A área de transferência não existe em http:// na rede local.
+                          if (!navigator.clipboard) return;
                           void navigator.clipboard.writeText(baseUrl);
                           setCopiedUrl(baseUrl);
                           window.setTimeout(() => setCopiedUrl(null), 2000);

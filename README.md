@@ -79,7 +79,10 @@ O projeto já inclui `Dockerfile` multi-stage (`node:24-alpine`), `.dockerignore
 4. Em **Persistent Storage (Volumes)** — **OBRIGATÓRIO para não perder as senhas ao redeployar**:
    - Crie um volume persistente montado em **`/app/data`**.
 5. Em **Environment Variables**, configure:
-   - `ADMIN_PIN` = PIN desejado para o painel administrativo (padrão `1234` se omitido)
+   - `ADMIN_PIN` = PIN do painel administrativo (padrão `1234` se omitido; **defina antes de usar**)
+   - `STAFF_PIN` = PIN da equipe na tela `/atendimento` (sem ele, só o PIN do admin abre as estações)
+   - Um PIN trocado pelo `/admin` continua valendo até a variável correspondente mudar.
+   - `TZ` = `America/Sao_Paulo` (horário do cupom e do relatório)
    - `PORT` = `3000`
    - `DATA_DIR` = `/app/data`
 6. Faça o **Deploy** e acesse via domínio configurado no Coolify.
