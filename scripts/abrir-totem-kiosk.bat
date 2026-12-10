@@ -18,4 +18,5 @@ if "%BROWSER%"=="" (
 
 echo Abrindo Totem em modo quiosque com impressao silenciosa...
 echo URL: %TOTEM_URL%
-start "" "%BROWSER%" --kiosk --kiosk-printing --noerrdialogs --disable-infobars "%TOTEM_URL%"
+rem Perfil separado: com o navegador ja aberto, o --kiosk-printing seria ignorado.
+start "" "%BROWSER%" --user-data-dir="%LOCALAPPDATA%\SenhasTotem" --no-first-run --no-default-browser-check --kiosk --kiosk-printing --noerrdialogs --disable-infobars "%TOTEM_URL%"
